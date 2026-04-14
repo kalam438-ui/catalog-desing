@@ -1,0 +1,127 @@
+import { initializeApp } from 'firebase/app';
+import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged, User } from 'firebase/auth';
+import { getFirestore, collection, doc, setDoc, getDoc, getDocs, onSnapshot, query, where, orderBy, limit, addDoc, updateDoc, deleteDoc, serverTimestamp, Timestamp } from 'firebase/firestore';
+import { getStorage, ref, uploadBytes, getDownloadURL } from 'firebase/storage';
+import firebaseConfig from '../firebase-applet-config.json';
+
+// Initialize Firebase
+const app = initializeApp(firebaseConfig);
+export const auth = getAuth(app);
+export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+export const storage = getStorage(app);
+export const googleProvider = new GoogleAuthProvider();
+
+// Error Handling Spec for Firestore Operations
+export enum OperationType {
+  CREATE = 'create',
+  UPDATE = 'update',
+  DELETE = 'delete',
+  LIST = 'list',
+  GET = 'get',
+  WRITE = 'write',
+}
+
+export interface FirestoreErrorInfo {
+  error: string;
+  operationType: OperationType;
+  path: string | null;
+  authInfo: {
+    userId: string | undefined;
+    email: string | null | undefined;
+    emailVerified: boolean | undefined;
+    isAnonymous: boolean | undefined;
+    tenantId: string | null | undefined;
+    providerInfo: {
+      providerId: string;
+      displayName: string | null;
+      email: string | null;
+      photoUrl: string | null;
+    }[];
+  }
+}
+
+// Global state for quota tracking
+export let isQuotaExceeded = false;
+const quotaListeners: ((exceeded: boolean) => void)[] = [];
+
+export function onQuotaExceeded(callback: (exceeded: boolean) => void) {
+  quotaListeners.push(callback);
+  return () => {
+    const index = quotaListeners.indexOf(callback);
+    if (index > -1) quotaListeners.splice(index, 1);
+  };
+}
+
+function notifyQuotaExceeded(exceeded: boolean) {
+  isQuotaExceeded = exceeded;
+  quotaListeners.forEach(cb => cb(exceeded));
+}
+
+export function handleFirestoreError(error: unknown, operationType: OperationType, path: string | null) {
+  const errInfo: FirestoreErrorInfo = {
+    error: error instanceof Error ? error.message : String(error),
+    authInfo: {
+      userId: auth.currentUser?.uid,
+      email: auth.currentUser?.email,
+      emailVerified: auth.currentUser?.emailVerified,
+      isAnonymous: auth.currentUser?.isAnonymous,
+      tenantId: auth.currentUser?.tenantId,
+      providerInfo: auth.currentUser?.providerData.map(provider => ({
+        providerId: provider.providerId,
+        displayName: provider.displayName,
+        email: provider.email,
+        photoUrl: provider.photoURL
+      })) || []
+    },
+    operationType,
+    path
+  }
+  
+  console.error('Firestore Error: ', JSON.stringify(errInfo));
+
+  const errorMessage = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
+  
+  // Track quota exceeded
+  if (errorMessage.includes('quota') || errorMessage.includes('resource-exhausted')) {
+    notifyQuotaExceeded(true);
+  }
+
+  // Only throw for permission errors to allow the system to diagnose security rules.
+  if (errorMessage.includes('permission') || errorMessage.includes('insufficient')) {
+    throw new Error(JSON.stringify(errInfo));
+  }
+}
+
+// Auth Helpers
+export const signInWithGoogle = async () => {
+  try {
+    const result = await signInWithPopup(auth, googleProvider);
+    return result.user;
+  } catch (error) {
+    console.error("Error signing in with Google", error);
+    throw error;
+  }
+};
+
+export const logout = () => signOut(auth);
+
+export { 
+  collection, 
+  doc, 
+  setDoc, 
+  getDoc, 
+  getDocs, 
+  onSnapshot, 
+  query, 
+  where, 
+  orderBy, 
+  limit, 
+  addDoc, 
+  updateDoc,
+  deleteDoc,
+  serverTimestamp,
+  Timestamp,
+  ref,
+  uploadBytes,
+  getDownloadURL
+};
